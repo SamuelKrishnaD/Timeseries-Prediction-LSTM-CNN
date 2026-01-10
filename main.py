@@ -45,8 +45,8 @@ MODEL_PATH = APP_DIR / "LSTM_CNN_model.keras"
 SCALER_X_PATH = APP_DIR / "scaler_x.pkl"
 SCALER_Y_PATH = APP_DIR / "scaler_y.pkl"
 
-HORIZON_MAP = {"5 hari kedepan": 5, "10 hari kedepan": 10}
-DAYS_BACK = 730
+HORIZON_MAP = 5
+DAYS_BACK = 60
 FINE_TUNE_EPOCHS = 10  # Fine-tune epochs (same as Colab)
 
 # ======================================================
@@ -229,11 +229,11 @@ except Exception as e:
 c1, c2, c3 = st.columns([2, 2, 1])
 with c1:
     ticker = st.text_input("Kode Saham IDX", placeholder="BBCA, TLKM, ANTM")
-with c2:
-    horizon_label = st.selectbox("Horizon", list(HORIZON_MAP.keys()))
-with c3:
-    enable_finetune = st.checkbox("Fine-tune Model", value=True, 
-                                   help="Latih ulang model dengan data terbaru (lebih akurat tapi lebih lambat)")
+# with c2:
+#     horizon_label = st.selectbox("Horizon", list(HORIZON_MAP.keys()))
+# with c3:
+#     enable_finetune = st.checkbox("Fine-tune Model", value=True, 
+#                                    help="Latih ulang model dengan data terbaru (lebih akurat tapi lebih lambat)")
 
 # ======================================================
 # RUN
@@ -244,7 +244,7 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
         st.error("Kode saham belum diisi")
         st.stop()
 
-    horizon = HORIZON_MAP[horizon_label]
+    horizon = HORIZON_MAP[5]
 
     try:
         # ===== LOAD DATA =====
@@ -258,19 +258,16 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
             df["Target_Low_Ret"] = np.log(df["Future_Low"] / df["Close"])
 
         # ===== FINE-TUNE MODEL (SAMA SEPERTI COLAB) =====
-        if enable_finetune:
-            with st.spinner("🧠 Fine-tuning model dengan data terbaru..."):
-                # Prepare training data
-                X_train, y_train = prepare_training_data(df, timesteps, scaler_x, scaler_y)
-                
-                if X_train is not None and len(X_train) > 0:
-                    # Fine-tune the model
-                    model.fit(X_train, y_train, epochs=FINE_TUNE_EPOCHS, batch_size=32, verbose=0)
-                    st.success(f"✅ Model di-fine-tune dengan {len(X_train)} samples")
-                else:
-                    st.warning("⚠️ Data tidak cukup untuk fine-tuning, menggunakan model frozen")
-        else:
-            st.info("ℹ️ Menggunakan model frozen (tanpa fine-tuning)")
+        with st.spinner("🧠 Fine-tuning model dengan data terbaru..."):
+            # Prepare training data
+            X_train, y_train = prepare_training_data(df, timesteps, scaler_x, scaler_y)
+            
+            if X_train is not None and len(X_train) > 0:
+                # Fine-tune the model
+                model.fit(X_train, y_train, epochs=FINE_TUNE_EPOCHS, batch_size=32, verbose=0)
+                st.success(f"✅ Model di-fine-tune dengan {len(X_train)} samples")
+            else:
+                st.warning("⚠️ Data tidak cukup untuk fine-tuning, menggunakan model frozen")
 
         # ===== MODEL PREDICTION (LOGIC SAMA DENGAN COLAB) =====
         with st.spinner("🤖 Menjalankan prediksi AI..."):
