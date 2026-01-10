@@ -10,19 +10,15 @@ from tensorflow.keras.models import load_model
 
 st.set_page_config(page_title="MarketSense IDX", layout="wide")
 
-# Path
 APP_DIR = Path(__file__).parent
 MODEL_PATH = APP_DIR / "LSTM_CNN_model.keras"
 SCALER_X_PATH = APP_DIR / "scaler_x.pkl"
 SCALER_Y_PATH = APP_DIR / "scaler_y.pkl"
-
-# Fixed Params
 HORIZON = 5 
 LOOKBACK_WINDOW = 60 
 DISPLAY_DAYS = 365  
 FINE_TUNE_EPOCHS = 10 
 
-# Load Model + Scaler
 def load_assets():
     model = load_model(MODEL_PATH, compile=False)
     model.compile(optimizer='adam', loss='mse')  
@@ -34,7 +30,6 @@ def load_scalers():
     scaler_y = joblib.load(SCALER_Y_PATH)
     return scaler_x, scaler_y
 
-# Fetch Yfinance Data
 @st.cache_data(ttl=600)
 def fetch_idx_data(ticker: str, days_back: int):
     symbol = ticker.upper().strip()
@@ -55,7 +50,6 @@ def fetch_idx_data(ticker: str, days_back: int):
     df['Date'] = df.index
     return df
 
-# Feaure Engineering data 
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
@@ -64,7 +58,6 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     df["LogReturn_Lag2"] = df["LogReturn"].shift(2)
     df["LogReturn_Lag3"] = df["LogReturn"].shift(3)
 
-    # ATR
     high = df["High"]
     low = df["Low"]
     close = df["Close"]
@@ -78,28 +71,23 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 
     df["ATR_14"] = tr.rolling(14).mean()
 
-    # RSI
     delta = close.diff()
     gain = delta.where(delta > 0, 0).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
     rs = gain / (loss + 1e-9)
     df["RSI_14"] = 100 - (100 / (1 + rs))
 
-    # MACD
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     df["MACD"] = ema12 - ema26
 
-    # Volume Change
     df["VolChange"] = df["Volume"].pct_change()
 
-    # Future
     df["Future_High"] = df["High"].shift(-HORIZON).rolling(HORIZON).max()
     df["Future_Low"]  = df["Low"].shift(-HORIZON).rolling(HORIZON).min()
 
     return df
 
-# Input Window
 def build_model_input(df, timesteps, scaler_x):
     feature_cols = [
         "LogReturn","LogReturn_Lag1","LogReturn_Lag2","LogReturn_Lag3",
@@ -123,7 +111,6 @@ def build_model_input(df, timesteps, scaler_x):
     
     return X, df_latest
 
-# Prepare data buat finetune model
 def prepare_training_data(df, timesteps, scaler_x, scaler_y):
     feature_cols = [
         "LogReturn","LogReturn_Lag1","LogReturn_Lag2","LogReturn_Lag3",
@@ -153,12 +140,10 @@ def prepare_training_data(df, timesteps, scaler_x, scaler_y):
         
     return np.array(X), np.array(y)
 
-# UI Header
 st.title("MarketSense IDX")
 st.caption("Support & Resistance and Trend Forecast using LSTM + CNN model")
 st.info(f"**Fixed Settings:** Horizon: {HORIZON} days | Lookback Window: {LOOKBACK_WINDOW} days | Chart Display: 1 Year")
 
-# Load Asset
 try:
     scaler_x, scaler_y = load_scalers()
     model = load_assets()
@@ -168,10 +153,8 @@ except Exception as e:
     st.exception(e)
     st.stop()
 
-# Input Ticker
 ticker = st.text_input("🔍 Masukkan Kode Saham IDX", placeholder="Contoh: BBCA, TLKM, ANTM", key="ticker_input")
 
-# Run Model
 if st.button("Analyze & Predict", type="primary", use_container_width=True):
 
     if not ticker:
@@ -189,7 +172,6 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
 
         st.success(f"Berhasil mengunduh {len(df)} data points untuk {ticker.upper()}")
 
-        # Fine tune part
         with st.spinner("Fine-tuning model dengan data terbaru..."):
             X_train, y_train = prepare_training_data(df, timesteps, scaler_x, scaler_y)
             
@@ -199,7 +181,6 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
             else:
                 st.warning("Data tidak cukup untuk fine-tuning, menggunakan model frozen")
 
-        # Prediction
         with st.spinner("Prediksi AI..."):
             X, df_latest = build_model_input(df, timesteps, scaler_x)
             y_scaled = model.predict(X, verbose=0)
@@ -213,20 +194,15 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
         ai_high_price = current_price * np.exp(high_ret)
         ai_low_price  = current_price * np.exp(low_ret)
 
-        # Analisis trend
         threshold = 0.5
         
-        # Hitung Midpoint
         ai_midpoint = (ai_high_price + ai_low_price) / 2
 
-        # Hitung Jarak
         upside_potential = ai_high_price - current_price
         downside_risk    = current_price - ai_low_price
 
-        # Hitung Persentase Perubahan ke Midpoint
         trend_strength = ((ai_midpoint - current_price) / current_price) * 100
 
-        # Tentukan Status Tren
         if trend_strength > threshold:
             trend_status = "Bullish"
             trend_desc = "AI memprediksi potensi kenaikan lebih dominan."
@@ -240,7 +216,6 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
             trend_desc = "Harga berada di sekitar fair value AI."
             trend_color = "gray"
 
-        # Plotting part
         df_display = df.tail(DISPLAY_DAYS).copy()
         
         last_date = df["Date"].iloc[-1]
@@ -321,7 +296,6 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
         with col4:
             st.metric("AI Trend", trend_status)
 
-        # Additional detail
         st.markdown("---")
         st.subheader("Detailed Analysis")
         
