@@ -37,7 +37,7 @@ from tensorflow.keras.models import load_model
 st.set_page_config(page_title="MarketSense IDX", layout="wide")
 
 # ======================================================
-# PATH CONFIG
+# PATH CONFIG (FIXED: All constants defined upfront)
 # ======================================================
 APP_DIR = Path(__file__).parent
 
@@ -45,9 +45,11 @@ MODEL_PATH = APP_DIR / "LSTM_CNN_model.keras"
 SCALER_X_PATH = APP_DIR / "scaler_x.pkl"
 SCALER_Y_PATH = APP_DIR / "scaler_y.pkl"
 
-HORIZON_MAP = 5
-DAYS_BACK = 60
-FINE_TUNE_EPOCHS = 10  # Fine-tune epochs (same as Colab)
+# Fixed parameters
+HORIZON = 5  # Always 5 days
+LOOKBACK_WINDOW = 60  # Always 60 days for model input
+DISPLAY_DAYS = 365  # Show 1 year of historical data on chart
+FINE_TUNE_EPOCHS = 10  # Fine-tune epochs
 
 # ======================================================
 # LOAD MODEL & SCALERS
@@ -130,9 +132,8 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     df["VolChange"] = df["Volume"].pct_change()
 
     # FUTURE FEATURES (INI KUNCI – SAMA DENGAN TRAINING)
-    H = 5
-    df["Future_High"] = df["High"].shift(-H).rolling(H).max()
-    df["Future_Low"]  = df["Low"].shift(-H).rolling(H).min()
+    df["Future_High"] = df["High"].shift(-HORIZON).rolling(HORIZON).max()
+    df["Future_Low"]  = df["Low"].shift(-HORIZON).rolling(HORIZON).min()
 
     return df
 
@@ -153,7 +154,6 @@ def build_model_input(df, timesteps, scaler_x):
     df_latest.replace([np.inf, -np.inf], np.nan, inplace=True)
     
     # FORWARD FILL & BACKWARD FILL (seperti Colab)
-    # This now works correctly because df still has datetime index
     df_latest = df_latest.ffill().bfill()
 
     # Transform dengan scaler
@@ -209,6 +209,7 @@ def prepare_training_data(df, timesteps, scaler_x, scaler_y):
 # ======================================================
 st.title("MarketSense IDX")
 st.caption("AI-Based Support & Resistance Forecast (LSTM + CNN)")
+st.info(f"📊 **Fixed Settings:** Horizon: {HORIZON} days | Lookback Window: {LOOKBACK_WINDOW} days | Chart Display: 1 Year")
 
 # ======================================================
 # LOAD ASSETS
@@ -224,38 +225,32 @@ except Exception as e:
     st.stop()
 
 # ======================================================
-# UI INPUT
+# UI INPUT (SIMPLIFIED - ONLY TICKER)
 # ======================================================
-c1, c2, c3 = st.columns([2, 2, 1])
-with c1:
-    ticker = st.text_input("Kode Saham IDX", placeholder="BBCA, TLKM, ANTM")
-# with c2:
-#     horizon_label = st.selectbox("Horizon", list(HORIZON_MAP.keys()))
-# with c3:
-#     enable_finetune = st.checkbox("Fine-tune Model", value=True, 
-#                                    help="Latih ulang model dengan data terbaru (lebih akurat tapi lebih lambat)")
+ticker = st.text_input("🔍 Masukkan Kode Saham IDX", placeholder="Contoh: BBCA, TLKM, ANTM", key="ticker_input")
 
 # ======================================================
 # RUN
 # ======================================================
-if st.button("Analyze & Predict", type="primary", use_container_width=True):
+if st.button("🚀 Analyze & Predict", type="primary", use_container_width=True):
 
     if not ticker:
-        st.error("Kode saham belum diisi")
+        st.error("❌ Kode saham belum diisi")
         st.stop()
 
-    horizon = HORIZON_MAP[5]
-
     try:
-        # ===== LOAD DATA =====
+        # ===== LOAD DATA (fetch enough for 1 year display + lookback) =====
         with st.spinner("📥 Mengunduh data..."):
-            df = fetch_idx_data(ticker, DAYS_BACK)
+            # Fetch more data to ensure we have 1 year for display
+            total_days_needed = DISPLAY_DAYS + LOOKBACK_WINDOW + 30  # Buffer for weekends/holidays
+            df = fetch_idx_data(ticker, total_days_needed)
             df = add_features(df)
             
             # Add Target columns for fine-tuning
-            H = 5
             df["Target_High_Ret"] = np.log(df["Future_High"] / df["Close"])
             df["Target_Low_Ret"] = np.log(df["Future_Low"] / df["Close"])
+
+        st.success(f"✅ Berhasil mengunduh {len(df)} data points untuk {ticker.upper()}")
 
         # ===== FINE-TUNE MODEL (SAMA SEPERTI COLAB) =====
         with st.spinner("🧠 Fine-tuning model dengan data terbaru..."):
@@ -289,7 +284,6 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
         # ======================================================
         # ANALISIS TREN OTOMATIS (IDENTIK COLAB)
         # ======================================================
-        # 0. Set threshold DULU (before being used)
         threshold = 0.5
         
         # 1. Hitung Midpoint (Garis Tengah AI)
@@ -303,12 +297,11 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
         trend_strength = ((ai_midpoint - current_price) / current_price) * 100
 
         # 4. Tentukan Status Tren
-
         if trend_strength > threshold:
             trend_status = "🚀 BULLISH"
             trend_desc = "AI memprediksi potensi kenaikan lebih dominan."
             trend_color = "green"
-        elif trend_strength < threshold:
+        elif trend_strength < -threshold:
             trend_status = "🔻 BEARISH"
             trend_desc = "AI memprediksi tekanan penurunan lebih besar."
             trend_color = "red"
@@ -318,59 +311,119 @@ if st.button("Analyze & Predict", type="primary", use_container_width=True):
             trend_color = "gray"
 
         # ======================================================
-        # FUTURE DATES (NO GAP, GARIS LURUS)
+        # PREPARE PLOT DATA (1 YEAR HISTORICAL + FORECAST)
         # ======================================================
+        # Get last 1 year of data for display
+        df_display = df.tail(DISPLAY_DAYS).copy()
+        
         last_date = df["Date"].iloc[-1]
-        future_dates = pd.bdate_range(start=last_date, periods=horizon + 1)
+        future_dates = pd.bdate_range(start=last_date, periods=HORIZON + 1)
 
         res_line = np.full(len(future_dates), ai_high_price)
         sup_line = np.full(len(future_dates), ai_low_price)
 
         # ======================================================
-        # PLOT (SUPPORT & RESISTANCE - VISUAL SAMA SEPERTI SEBELUMNYA)
+        # PLOT WITH GREEN AREA BETWEEN SUPPORT & RESISTANCE
         # ======================================================
         fig = go.Figure()
 
+        # Historical Close (1 year)
         fig.add_trace(go.Scatter(
-            x=df["Date"], y=df["Close"],
+            x=df_display["Date"], 
+            y=df_display["Close"],
             name="Historical Close",
-            line=dict(color="white", width=2)
+            line=dict(color="white", width=2),
+            hovertemplate="Date: %{x}<br>Price: Rp %{y:,.0f}<extra></extra>"
         ))
 
+        # Green filled area between Support and Resistance
         fig.add_trace(go.Scatter(
-            x=future_dates, y=res_line,
+            x=future_dates, 
+            y=res_line,
+            mode="lines",
             name="Resistance",
-            line=dict(color="lime", width=2, dash="dot")
+            line=dict(color="lime", width=2, dash="dot"),
+            showlegend=True,
+            hovertemplate="Resistance: Rp %{y:,.0f}<extra></extra>"
         ))
 
         fig.add_trace(go.Scatter(
-            x=future_dates, y=sup_line,
+            x=future_dates, 
+            y=sup_line,
+            mode="lines",
+            fill='tonexty',  # Fill to previous trace (resistance)
+            fillcolor='rgba(0, 255, 0, 0.2)',  # Green with transparency
             name="Support",
-            line=dict(color="red", width=2, dash="dot")
+            line=dict(color="red", width=2, dash="dot"),
+            showlegend=True,
+            hovertemplate="Support: Rp %{y:,.0f}<extra></extra>"
         ))
 
         fig.update_layout(
             template="plotly_dark",
             height=600,
-            title=f"{ticker.upper()} | {horizon}-Day Support & Resistance | {trend_status}",
-            xaxis_title="Tanggal",
-            yaxis_title="Harga (IDR)",
-            hovermode="x unified"
+            title=f"{ticker.upper()} | {HORIZON}-Day Support & Resistance Forecast | {trend_status}",
+            xaxis_title="Date",
+            yaxis_title="Price (IDR)",
+            hovermode="x unified",
+            legend=dict(
+                x=0.01,
+                y=0.99,
+                bgcolor="rgba(0,0,0,0.5)"
+            )
         )
 
         st.plotly_chart(fig, use_container_width=True)
 
         # ======================================================
-        # METRICS (SAMA SEPERTI SEBELUMNYA)
+        # METRICS
         # ======================================================
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Harga Close Terakhir", f"Rp {int(current_price):,}")
-        c2.metric("Resistance", f"Rp {int(ai_high_price):,}")
-        c3.metric("Support", f"Rp {int(ai_low_price):,}")
-        c4.metric("AI Trend", trend_status)
+        col1, col2, col3, col4 = st.columns(4)
+        
+        with col1:
+            st.metric("Current Price", f"Rp {int(current_price):,}")
+        
+        with col2:
+            resistance_change = ((ai_high_price - current_price) / current_price) * 100
+            st.metric(
+                "Resistance", 
+                f"Rp {int(ai_high_price):,}",
+                f"+{resistance_change:.2f}%"
+            )
+        
+        with col3:
+            support_change = ((ai_low_price - current_price) / current_price) * 100
+            st.metric(
+                "Support", 
+                f"Rp {int(ai_low_price):,}",
+                f"{support_change:.2f}%"
+            )
+        
+        with col4:
+            st.metric("AI Trend", trend_status)
+
+        # ======================================================
+        # ADDITIONAL INSIGHTS
+        # ======================================================
+        st.markdown("---")
+        st.subheader("📊 Detailed Analysis")
+        
+        col_a, col_b = st.columns(2)
+        
+        with col_a:
+            st.markdown(f"**Trend Signal:** {trend_status}")
+            st.markdown(f"**Description:** {trend_desc}")
+            st.markdown(f"**Trend Strength:** {abs(trend_strength):.2f}%")
+        
+        with col_b:
+            st.markdown(f"**Upside Potential:** Rp {int(upside_potential):,} ({resistance_change:.2f}%)")
+            st.markdown(f"**Downside Risk:** Rp {int(downside_risk):,} ({abs(support_change):.2f}%)")
+            st.markdown(f"**AI Midpoint:** Rp {int(ai_midpoint):,}")
 
     except Exception as e:
         st.error(f"❌ Error: {str(e)}")
         st.exception(e)
 
-st.caption("⚠️ Prediksi hanya untuk referensi, bukan rekomendasi investasi.")
+st.markdown("---")
+st.caption("⚠️ **Disclaimer:** Prediksi ini hanya untuk referensi edukasi, bukan rekomendasi investasi.")
+st.caption(f"🔧 **Model Parameters:** Horizon={HORIZON} days | Lookback={LOOKBACK_WINDOW} days | Fine-tune Epochs={FINE_TUNE_EPOCHS}")
